@@ -1,18 +1,22 @@
 //! The codes printed on parking QR stickers, and whose stickers they are.
 //!
-//! LTA's QR code parking system puts a sticker at every bicycle parking zone.
-//! Its code is three letters and four letters or digits (`ABC-1234`), and a
-//! ride on any operator's bike can end there. HelloRide prints stickers of
-//! its own for zones only its bikes may use: four letters and three digits
-//! (`GRAB-001`). With the dash in place the two shapes can't be confused, so a
-//! code's shape alone says whose sticker it is, and nobody has to vote on it.
+//! LTA's QR code parking system puts a sticker at every bicycle parking zone,
+//! and a ride on any operator's bike can end there. Its code is three letters
+//! and four letters or digits, the first of them 0 (`TPY-012A`). Operators
+//! also print stickers of their own, for zones only their bikes may use.
+//! HelloRide's are four letters and three digits (`GRAB-001`); Anywheel's are
+//! three letters and four digits that don't start with 0 (`GRW-1001`). No code
+//! fits two of these, so a code alone says whose sticker it is, and nobody has
+//! to vote on it.
 //!
-//! Without the dash they can: `GRAB001` reads as `GRA-B001` too. That is why
-//! the page asks which sticker it is before it places the dash, and why the
-//! API takes codes only with their dash.
+//! That first digit is all that tells Anywheel's codes from LTA's: the codes
+//! look alike, and the QR codes on both stickers hold just the code. The rule
+//! comes from the stickers reported so far, where every LTA code has a 0 after
+//! the dash and both Anywheel ones a 1. An Anywheel sticker numbered from 0
+//! would pass as LTA's.
 //!
-//! Anywheel may have stickers of its own as well, but nobody has seen one
-//! yet. Supporting them is one more row in [`FORMATS`], once someone has.
+//! The API takes codes only with their dash, which the page places for the
+//! sticker the reporter picks.
 
 use serde::Serialize;
 
@@ -42,6 +46,9 @@ pub struct Format {
     /// Whether the characters after the dash are digits only, rather than
     /// letters or digits.
     pub tail_digits_only: bool,
+    /// The characters the part after the dash may start with: all that tells
+    /// LTA's codes, which start with 0, from Anywheel's.
+    pub tail_start: &'static str,
     pub example: &'static str,
     /// The format in words, for the code field's error message.
     pub hint: &'static str,
@@ -55,8 +62,9 @@ pub const FORMATS: &[Format] = &[
         head: 3,
         tail: 4,
         tail_digits_only: false,
-        example: "ABC-1234",
-        hint: "3 letters + 4 letters or digits",
+        tail_start: "0",
+        example: "ABC-0123",
+        hint: "3 letters + 4 letters or digits, starting with 0",
     },
     Format {
         operator: "helloride",
@@ -65,8 +73,20 @@ pub const FORMATS: &[Format] = &[
         head: 4,
         tail: 3,
         tail_digits_only: true,
+        tail_start: "0123456789",
         example: "GRAB-001",
         hint: "4 letters + 3 digits",
+    },
+    Format {
+        operator: "anywheel",
+        label: "Anywheel",
+        scope: "Anywheel only",
+        head: 3,
+        tail: 4,
+        tail_digits_only: true,
+        tail_start: "123456789",
+        example: "GRW-1001",
+        hint: "3 letters + 4 digits, not starting with 0",
     },
 ];
 
@@ -79,6 +99,7 @@ impl Format {
             && tail.len() == self.tail
             && head.bytes().all(|b| b.is_ascii_uppercase())
             && tail.bytes().all(|b| b.is_ascii_digit() || (!self.tail_digits_only && b.is_ascii_uppercase()))
+            && tail.bytes().next().is_some_and(|b| self.tail_start.as_bytes().contains(&b))
     }
 }
 
@@ -100,25 +121,36 @@ mod tests {
 
     #[test]
     fn a_code_says_whose_sticker_it_is() {
-        assert_eq!(operator("ABC-1234"), Some(LTA));
+        assert_eq!(operator("ABC-0123"), Some(LTA));
         assert_eq!(operator("TPY-012A"), Some(LTA));
         assert_eq!(operator("NOV-00CE"), Some(LTA));
         assert_eq!(operator("GRAB-001"), Some("helloride"));
+        assert_eq!(operator("GRW-1001"), Some("anywheel"));
+        assert_eq!(operator("PRI-1010"), Some("anywheel"));
+    }
+
+    #[test]
+    fn the_first_character_after_the_dash_tells_lta_from_anywheel() {
+        assert_eq!(operator("GRW-0001"), Some(LTA));
+        assert_eq!(operator("GRW-1001"), Some("anywheel"));
+        assert_eq!(operator("TPY-9999"), Some("anywheel"));
+        // LTA's start with 0 and Anywheel's are digits only, so these are neither.
+        for neither in ["ABC-1A2B", "ABC-A012", "ABC-O123", "GRA-B001"] {
+            assert_eq!(operator(neither), None, "{neither:?}");
+        }
     }
 
     #[test]
     fn codes_are_stored_upper_case_and_trimmed() {
         assert_eq!(parse(" grab-001 ").map(|(code, _)| code).as_deref(), Some("GRAB-001"));
-        assert_eq!(parse("abc-12cd").map(|(code, _)| code).as_deref(), Some("ABC-12CD"));
+        assert_eq!(parse("abc-01cd").map(|(code, _)| code).as_deref(), Some("ABC-01CD"));
     }
 
     #[test]
-    fn the_dash_decides_and_must_be_there() {
-        // The same seven characters, read both ways.
-        assert_eq!(operator("GRA-B001"), Some(LTA));
-        assert_eq!(operator("GRAB-001"), Some("helloride"));
-        assert_eq!(operator("GRAB001"), None);
-        assert_eq!(operator("ABC1234"), None);
+    fn the_dash_must_be_there() {
+        for code in ["GRAB001", "ABC0123", "GRW1001"] {
+            assert_eq!(operator(code), None, "{code:?}");
+        }
     }
 
     #[test]
@@ -134,8 +166,9 @@ mod tests {
     #[test]
     fn examples_fit_their_own_format_and_no_other() {
         for format in FORMATS {
-            let (_, found) = parse(format.example).unwrap();
-            assert_eq!(found.operator, format.operator);
+            let fitting: Vec<&str> =
+                FORMATS.iter().filter(|other| other.fits(format.example)).map(|other| other.operator).collect();
+            assert_eq!(fitting, [format.operator], "{}", format.example);
         }
     }
 
