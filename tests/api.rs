@@ -82,15 +82,18 @@ fn a_report(code: &str) -> Value {
 }
 
 #[tokio::test]
-async fn formats_need_no_sign_in_and_name_both_stickers() {
+async fn formats_need_no_sign_in_and_name_every_sticker() {
     let h = harness();
     let (status, body, _) = h.get("/api/formats", None).await;
     assert_eq!(status, StatusCode::OK);
     let operators: Vec<&str> = body.as_array().unwrap().iter().map(|f| f["operator"].as_str().unwrap()).collect();
-    assert_eq!(operators, ["lta", "helloride"]);
+    assert_eq!(operators, ["lta", "helloride", "anywheel"]);
+    assert_eq!(body[0]["tailStart"], "0");
     assert_eq!(body[1]["example"], "GRAB-001");
     assert_eq!(body[1]["head"], 4);
     assert_eq!(body[1]["tailDigitsOnly"], true);
+    assert_eq!(body[2]["example"], "GRW-1001");
+    assert_eq!(body[2]["tailStart"], "123456789");
 }
 
 #[tokio::test]
@@ -99,7 +102,7 @@ async fn reading_and_reporting_need_a_sign_in() {
     let (status, body, _) = h.get("/api/near?lat=1.28&lng=103.85&radius_m=500", None).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
     assert_eq!(body["error"], "Sign in with Aero first.");
-    let (status, _) = h.report(a_report("ABC-1234"), None).await;
+    let (status, _) = h.report(a_report("ABC-0123"), None).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 }
 
@@ -110,7 +113,7 @@ async fn a_bad_or_foreign_token_is_a_401_so_the_page_forgets_it() {
     assert_eq!(status, StatusCode::UNAUTHORIZED);
     assert_eq!(body["error"], "Your sign-in has expired. Sign in again.");
     let other = harness();
-    let (status, _) = h.report(a_report("ABC-1234"), Some(&other.token("ada@example.com"))).await;
+    let (status, _) = h.report(a_report("ABC-0123"), Some(&other.token("ada@example.com"))).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 }
 
@@ -122,9 +125,10 @@ async fn reports_must_be_a_real_code_from_singapore_with_a_good_fix() {
         (a_report("GRAB001"), "isn't a parking code"),
         (a_report("ABCD-1234"), "isn't a parking code"),
         (a_report("GRAB-00A"), "isn't a parking code"),
-        (json!({ "code": "ABC-1234", "lat": 1.6, "lng": 103.8, "accuracy": 8.0, "source": "manual" }), "inside Singapore"),
-        (json!({ "code": "ABC-1234", "lat": 1.28, "lng": 103.85, "accuracy": 250.0, "source": "manual" }), "GPS fix"),
-        (json!({ "code": "ABC-1234", "lat": 1.28, "lng": 103.85, "accuracy": 8.0, "source": "guess" }), "source"),
+        (a_report("TPY-1A2B"), "isn't a parking code"),
+        (json!({ "code": "ABC-0123", "lat": 1.6, "lng": 103.8, "accuracy": 8.0, "source": "manual" }), "inside Singapore"),
+        (json!({ "code": "ABC-0123", "lat": 1.28, "lng": 103.85, "accuracy": 250.0, "source": "manual" }), "GPS fix"),
+        (json!({ "code": "ABC-0123", "lat": 1.28, "lng": 103.85, "accuracy": 8.0, "source": "guess" }), "source"),
     ] {
         let (status, answer) = h.report(body.clone(), Some(&token)).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
@@ -134,10 +138,13 @@ async fn reports_must_be_a_real_code_from_singapore_with_a_good_fix() {
 }
 
 #[tokio::test]
-async fn the_code_error_shows_both_shapes() {
+async fn the_code_error_shows_every_shape() {
     let h = harness();
     let (_, answer) = h.report(a_report("nope"), Some(&h.token("ada@example.com"))).await;
-    assert_eq!(answer["error"], "That isn't a parking code. Codes look like ABC-1234 (LTA) or GRAB-001 (HelloRide).");
+    assert_eq!(
+        answer["error"],
+        "That isn't a parking code. Codes look like ABC-0123 (LTA) or GRAB-001 (HelloRide) or GRW-1001 (Anywheel)."
+    );
 }
 
 #[tokio::test]

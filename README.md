@@ -8,7 +8,7 @@ Find the nearest bike-share parking QR sticker in Singapore — and help map the
 
 Every shared bicycle in Singapore has to be parked at a designated spot, and ending a rental means scanning a physical QR sticker at that spot. The stickers are small, unlabelled on any map, and often not where you expect — so you end up wandering around looking for one while the meter runs.
 
-LTA publishes bicycle *rack* locations, but nothing maps the individual QR sticker codes (`ABC-1234`) to coordinates. This app crowdsources that missing layer: report a code once, and everyone can find it afterwards.
+LTA publishes bicycle *rack* locations, but nothing maps the individual QR sticker codes (`ABC-0123`) to coordinates. This app crowdsources that missing layer: report a code once, and everyone can find it afterwards.
 
 ## How it works
 
@@ -21,14 +21,17 @@ LTA publishes bicycle *rack* locations, but nothing maps the individual QR stick
 
 ### Whose sticker is it
 
-LTA's QR code parking system puts a sticker at every bicycle parking zone, and any operator's bike can end a ride there. Some operators also print stickers of their own for zones only their bikes may use. The code's shape tells them apart:
+LTA's QR code parking system puts a sticker at every bicycle parking zone, and any operator's bike can end a ride there. Some operators also print stickers of their own for zones only their bikes may use. The code tells them apart:
 
 | Sticker | Code | Example | Rides that can end there |
 |---|---|---|---|
-| LTA | 3 letters + 4 letters or digits | `ABC-1234` | any operator |
+| LTA | 3 letters + 4 letters or digits, starting with 0 | `ABC-0123` | any operator |
 | HelloRide | 4 letters + 3 digits | `GRAB-001` | HelloRide only |
+| Anywheel | 3 letters + 4 digits, not starting with 0 | `GRW-1001` | Anywheel only |
 
-Without the dash the two can be confused (`GRAB001` is also `GRA-B001`), so the report form asks which sticker it is, then places the dash itself. Anywheel may have stickers of its own too; nobody has seen one yet. Supporting a new kind is one row in `FORMATS` in [`src/codes.rs`](src/codes.rs): the page builds its sticker switch and code checks from that list. A scanned QR code's text is kept with its report, so the first one of a new kind shows what it looks like.
+Anywheel's codes look like LTA's, and the QR codes on both stickers hold just the code, so the number is all that tells them apart. An LTA code is an area (`TPY` for Toa Payoh) and a number that so far always starts with 0: all 711 LTA codes reported by December 2026 do, the highest being `TPN-0852`. The two Anywheel ones seen so far start with 1.
+
+The report form asks which sticker it is, then places the dash itself. Supporting a new kind is one row in `FORMATS` in [`src/codes.rs`](src/codes.rs): the page builds its sticker switch and code checks from that list. A scanned QR code's text is kept with its report, so the first one of a new kind shows what it looks like.
 
 ## How it's built
 
@@ -52,7 +55,7 @@ scripts/export.py      the one-time export from Aero's Firestore, at the move
 | Collection | Contents |
 |---|---|
 | `qr_scans` | One document per report: `code`, `lat`, `lng`, GPS `accuracy`, `source` (`scan` or `manual`), `raw` (a scanned QR code's text), `clientTimestamp`, `createdAt`, `_owner` (the reporter's email) |
-| `qr_locations` | One document per code, `_id` being the code: the median `lat`/`lng` and a GeoJSON `location` for the index, `operator` (`lta` or `helloride`), `numReports`, `lastReportAt`, `createdAt`, `updatedAt`, `_owner` (the first reporter) |
+| `qr_locations` | One document per code, `_id` being the code: the median `lat`/`lng` and a GeoJSON `location` for the index, `operator` (`lta`, `helloride` or `anywheel`), `numReports`, `lastReportAt`, `createdAt`, `updatedAt`, `_owner` (the first reporter) |
 
 The API writes `qr_locations` itself, recomputing a pin each time its code is reported; nobody can set a pin directly. No response carries `_owner`.
 
@@ -117,7 +120,7 @@ The reports and pins came over from Aero's Firestore once, at the move: [`script
 ## Known limitations
 
 - **No moderation.** Reports are checked for a GPS fix within 100 m, a position inside Singapore and a valid code, but there's no way to flag or remove a bad pin yet; the median makes bad reports less damaging, not impossible.
-- **Anywheel-only stickers** can't be reported until someone has seen one.
+- **Anywheel's numbering** is learned from two stickers. One numbered from 0 would pass as LTA's, shown to every rider.
 - **No offline support.** Tiles, search and data all need a connection.
 
 ## Contributing

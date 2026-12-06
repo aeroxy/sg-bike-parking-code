@@ -690,7 +690,7 @@ p.threadMedia { display: grid; place-items: center; font-size: 12px; color: var(
 
   <div class="field">
     <label for="codeInput">Code on the sticker</label>
-    <input id="codeInput" placeholder="ABC-1234" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="8">
+    <input id="codeInput" placeholder="ABC-0123" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="8">
     <div id="codeError"></div>
   </div>
 
@@ -764,8 +764,8 @@ const NOMINATIM_EMAIL = '';
 const SESSION_KEY = 'bikeqr.session';
 const SIGN_IN_STATE_KEY = 'bikeqr.sign-in-state';
 const RIDING_KEY = 'bikeqr.riding';
-// Operators with stickers of their own (or perhaps, as for Anywheel, not
-// yet). LTA's stickers, which every operator honours, need no name here.
+// Operators with stickers of their own. LTA's stickers, which every operator
+// honours, need no name here.
 const OPERATORS = {
   helloride: { name: 'HelloRide', badge: 'HR' },
   anywheel: { name: 'Anywheel', badge: 'AW' },
@@ -838,15 +838,18 @@ const remote = {
 function makeMock() {
   const formats = [
     { operator: 'lta', label: 'LTA', scope: 'Any operator', head: 3, tail: 4, tailDigitsOnly: false,
-      example: 'ABC-1234', hint: '3 letters + 4 letters or digits' },
+      tailStart: '0', example: 'ABC-0123', hint: '3 letters + 4 letters or digits, starting with 0' },
     { operator: 'helloride', label: 'HelloRide', scope: 'HelloRide only', head: 4, tail: 3, tailDigitsOnly: true,
-      example: 'GRAB-001', hint: '4 letters + 3 digits' },
+      tailStart: '0123456789', example: 'GRAB-001', hint: '4 letters + 3 digits' },
+    { operator: 'anywheel', label: 'Anywheel', scope: 'Anywheel only', head: 3, tail: 4, tailDigitsOnly: true,
+      tailStart: '123456789', example: 'GRW-1001', hint: '3 letters + 4 digits, not starting with 0' },
   ];
   const pins = new Map([
-    { code: 'ABC-1234', operator: 'lta', lat: 1.28409, lng: 103.85148, numReports: 4, lastReportAt: Date.now() - 3600e3 },
-    { code: 'DEF-9B2K', operator: 'lta', lat: 1.28311, lng: 103.85302, numReports: 2, lastReportAt: Date.now() - 86400e3 },
-    { code: 'GHI-77XQ', operator: 'lta', lat: 1.28672, lng: 103.85455, numReports: 9, lastReportAt: Date.now() - 7200e3 },
+    { code: 'ABC-0123', operator: 'lta', lat: 1.28409, lng: 103.85148, numReports: 4, lastReportAt: Date.now() - 3600e3 },
+    { code: 'DEF-09B2', operator: 'lta', lat: 1.28311, lng: 103.85302, numReports: 2, lastReportAt: Date.now() - 86400e3 },
+    { code: 'GHI-077X', operator: 'lta', lat: 1.28672, lng: 103.85455, numReports: 9, lastReportAt: Date.now() - 7200e3 },
     { code: 'GRAB-001', operator: 'helloride', lat: 1.28150, lng: 103.86020, numReports: 1, lastReportAt: Date.now() - 5 * 86400e3 },
+    { code: 'GRW-1001', operator: 'anywheel', lat: 1.28530, lng: 103.84990, numReports: 2, lastReportAt: Date.now() - 2 * 86400e3 },
   ].map(p => [p.code, p]));
   const reports = new Map(); // code -> [{ lat, lng }]
   // Champt's threads as its API gives them. Two share a spot, as threads
@@ -941,10 +944,15 @@ function median(nums) {
   return s.length % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
 }
 // A sticker's code is letters, a dash, then letters or digits, in lengths its
-// format sets: LTA's ABC-1234, HelloRide's GRAB-001.
+// format sets, starting after the dash with a character it allows: LTA's
+// ABC-0123, HelloRide's GRAB-001, Anywheel's GRW-1001.
 const tailClass = f => f.tailDigitsOnly ? '[0-9]' : '[0-9A-Z]';
+// Formats from before tailStart, which a browser may keep for 5 minutes,
+// leave the first character free.
+const tailFirst = f => f.tailStart ? `[${f.tailStart}]` : tailClass(f);
+const tailPattern = f => `${tailFirst(f)}${tailClass(f)}{${f.tail - 1}}`;
 function codeFits(code, f) {
-  return new RegExp(`^[A-Z]{${f.head}}-${tailClass(f)}{${f.tail}}$`).test(code);
+  return new RegExp(`^[A-Z]{${f.head}}-${tailPattern(f)}$`).test(code);
 }
 // The input mask: upper case, letters and digits only, and the dash where
 // this sticker's format puts it, so nobody types it.
@@ -955,20 +963,20 @@ function maskCode(raw, f) {
 // What a scanned QR code says about its sticker: { format, code } when it
 // holds a code; { format, code: null } when it names an operator but holds
 // no code we can read, so the printed one has to be typed; otherwise null.
-// An operator's code counts only with its dash, since without one it reads
-// as an LTA code too (GRAB001 is also GRA-B001).
+// An operator's code counts only with its dash and standing alone, so other
+// letters and digits in a QR code's text don't pass for one.
 function readSticker(raw) {
   const text = (raw || '').toUpperCase();
   const own = FORMATS.filter(f => f.operator !== 'lta');
   for (const f of own) {
-    const m = text.match(new RegExp(`\\b[A-Z]{${f.head}}-${tailClass(f)}{${f.tail}}\\b`));
+    const m = text.match(new RegExp(`\\b[A-Z]{${f.head}}-${tailPattern(f)}\\b`));
     if (m) return { format: f, code: m[0] };
   }
   const named = own.find(f => text.includes(f.label.toUpperCase()));
   if (named) return { format: named, code: null };
   // LTA's QR codes may be a URL containing the code, with or without its dash.
   const lta = formatFor('lta');
-  const m = lta && text.match(new RegExp(`[A-Z]{${lta.head}}-?${tailClass(lta)}{${lta.tail}}`));
+  const m = lta && text.match(new RegExp(`[A-Z]{${lta.head}}-?${tailPattern(lta)}`));
   return m ? { format: lta, code: maskCode(m[0], lta) } : null;
 }
 function inSingapore(lat, lng) {
@@ -1712,7 +1720,7 @@ function fixIsSubmittable() {
 // Whether what's typed so far can still become a code of this format.
 function prefixFits(code, f) {
   const [head, tail = ''] = code.split('-');
-  return /^[A-Z]*$/.test(head) && new RegExp(`^${tailClass(f)}*$`).test(tail);
+  return /^[A-Z]*$/.test(head) && new RegExp(`^(${tailFirst(f)}${tailClass(f)}*)?$`).test(tail);
 }
 // The code if it fits the chosen sticker's format, else null. A partly typed
 // code isn't wrong until a character can't belong or the code is complete.
